@@ -1,0 +1,365 @@
+---
+title: "Analysis"
+output:
+  html_document: default
+  pdf_document: default
+date: "2025-06-04"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(arrow)
+library(dplyr)
+library(tidyr)
+library(jsonlite)
+```
+
+```{r, echo=FALSE}
+horse_minutes_prices_1 <- read_csv_arrow('exported_csvs/horse_minutes_prices_1.csv')
+```
+
+# Data Preprocessing
+
+```{r, echo=FALSE}
+# Weight of Money and Volume Weighted Average Price
+Preprocessing_Results <- function(df) {
+  commisions <-0.05
+  prefixes <- unique(sub("^(s_[^_]+).*", "\\1", colnames(df)))
+  
+  back_VWAP <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  lay_VWAP <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  
+  WOM <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  
+  back_PVT <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  lay_PVT <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  
+  back_prices_0 <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  back_volumes_0 <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  
+  back_prices_1 <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  back_volumes_1 <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  
+  lay_prices_0 <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  lay_volumes_0 <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  
+  lay_prices_1 <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  lay_volumes_1 <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  
+  back_lay_profit <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  lay_back_profit <- data.frame(matrix(ncol = 0, nrow = nrow(df)))
+  
+  for (prefix in rev(prefixes) ) {
+    if (prefix == 's_m30'){
+      next
+    }
+    
+    # Prepare column names for back prices and volumes
+    back_price_cols <- paste0(prefix, c("_back0_price", "_back1_price"))
+    back_volume_cols <- paste0(prefix, c("_back0_volume", "_back1_volume"))
+    lay_price_cols <- paste0(prefix, c("_lay0_price", "_lay1_price"))
+    lay_volume_cols <- paste0(prefix, c("_lay0_volume", "_lay1_volume"))
+    
+    # Keep only columns that actually exist in df
+    back_price_cols <- back_price_cols[back_price_cols %in% colnames(df)]
+    back_volume_cols <- back_volume_cols[back_volume_cols %in% colnames(df)]
+    lay_price_cols <- lay_price_cols[lay_price_cols %in% colnames(df)]
+    lay_volume_cols <- lay_volume_cols[lay_volume_cols %in% colnames(df)]
+    
+    # If no back or lay columns found, skip prefix
+    if (length(back_price_cols) == 0 | length(back_volume_cols) == 0 |
+        length(lay_price_cols) == 0 | length(lay_volume_cols) == 0) {
+      next
+    }
+    
+    back_prices <- df[, back_price_cols, drop = FALSE]
+    back_volumes <- df[, back_volume_cols, drop = FALSE]
+    lay_prices <- df[, lay_price_cols, drop = FALSE]
+    lay_volumes <- df[, lay_volume_cols, drop = FALSE]
+    
+    #VWAP
+    back_VWAP[prefix] <- rowSums(back_prices * back_volumes) / rowSums(back_volumes)
+    lay_VWAP[prefix] <- rowSums(lay_prices * lay_volumes) / rowSums(lay_volumes)
+    
+    #PVT
+    PVT <- function(prev_pvt, cur_p, prev_p, vol){
+      return(prev_pvt + ((cur_p-prev_p)/prev_p)*vol)
+    }
+
+    if (ncol(back_PVT)==0){
+      back_PVT[prefix] <- rep(0, nrow(df))
+      lay_PVT[prefix] <- rep(0, nrow(df))
+    }
+    else{
+      back_PVT[prefix] <- PVT(back_PVT[, ncol(back_PVT)],
+                                                   back_VWAP[, ncol(back_VWAP)], 
+                                                   back_VWAP[, ncol(back_VWAP)-1],
+                                                   rowSums(back_volumes))
+      lay_PVT[prefix] <- PVT(lay_PVT[, ncol(lay_PVT)],
+                                                   lay_VWAP[, ncol(lay_VWAP)], 
+                                                   lay_VWAP[, ncol(lay_VWAP)-1],
+                                                   rowSums(lay_volumes))
+    # price and colume
+    
+    back_prices_0[prefix] <- back_prices[,1]
+    back_volumes_0[prefix] <- back_volumes[,1]
+    
+    back_prices_1[prefix] <- back_prices[,2]
+    back_volumes_1[prefix] <- back_volumes[,2]
+    
+    lay_prices_0[prefix] <- lay_prices[,1]
+    lay_volumes_0[prefix] <- lay_volumes[,1]
+    
+    lay_prices_1[prefix] <- lay_prices[,2]
+    lay_volumes_1[prefix] <- lay_volumes[,2]
+    
+    # WOM
+    back_weights <- back_volumes / seq_along(back_volumes)
+    lay_weights <- lay_volumes / seq_along(lay_volumes)
+    
+    W_back <- rowSums(back_weights)
+    W_lay <- rowSums(lay_weights)
+    
+    WOM[prefix] <- W_back / (W_back + W_lay)
+    
+    }
+    
+  }
+
+    return( list(WOM=WOM, back_VWAP=back_VWAP, lay_VWAP=lay_VWAP, back_PVT=back_PVT, lay_PVT= lay_PVT,
+                 back_prices_0=back_prices_0, back_prices_1=back_prices_1, lay_prices_0=lay_prices_0,
+                 lay_prices_1=lay_prices_1, back_volumes_0=back_volumes_0, back_volumes_1=back_volumes_1,
+                 lay_volumes_0=lay_volumes_0, lay_volumes_1=lay_volumes_1) )
+}
+
+# log Returns
+Log_Returns <- function(prices){
+  log_return <- as.data.frame( t( apply ( log( prices ), 1, diff ) ) )
+  colnames(log_return) <- paste0(names(log_return))
+  return(log_return)
+}
+
+others_pvt <- function(x){
+  sum(x)-x
+}
+
+data_results <- Preprocessing_Results(horse_minutes_prices_1)
+
+data_results$race_id <- horse_minutes_prices_1$race_id
+data_results$horse_id <- horse_minutes_prices_1$horse_id
+data_results$unique_race_id <- unique(data_results$race_id)
+
+data_results$others_back_PVT <- data.frame( race_id = data_results$race_id, 
+                                            data_results$back_PVT ) %>% 
+                                          group_by(race_id) %>% 
+                                          mutate_all(others_pvt) %>% 
+                                          ungroup() %>% select(-1, -2)
+
+data_results$others_lay_PVT <- data.frame( race_id = data_results$race_id,
+                                           data_results$lay_PVT ) %>% 
+                                          group_by(race_id) %>% 
+                                          mutate_all(others_pvt) %>% 
+                                          ungroup() %>% select(-1, -2)
+
+data_results$lay_VWAP_log_return <- Log_Returns(data_results$lay_VWAP)
+data_results$back_VWAP_log_return <- Log_Returns(data_results$back_VWAP)
+
+data_results$back_VWAP <- data_results$back_VWAP %>% select(-1)
+data_results$lay_VWAP <- data_results$lay_VWAP %>% select(-1)
+data_results$back_PVT <- data_results$back_PVT %>% select(-1)
+data_results$lay_PVT <- data_results$lay_PVT %>% select(-1)
+```
+
+```{r}
+make_sequence_from_one_column <- function(df){
+  output <- list()
+  for (id in data_results$unique_race_id){
+    for (t in 5:9 ){
+      output <- c( output, df[ data_results$race_id == id] )
+    }
+  }
+  as.numeric(output)
+}
+
+data_results$race_id_seq <- make_sequence_from_one_column(data_results$race_id)
+n_races <- length(data_results$unique_race_id)
+train_cutoff <- floor(n_races * 0.4)
+val_cutoff <- floor(n_races * 0.5)
+
+train_race_ids <- data_results$unique_race_id[1:train_cutoff]
+val_race_ids   <- data_results$unique_race_id[(train_cutoff + 1):val_cutoff]
+test_race_ids  <- data_results$unique_race_id[(val_cutoff + 1):n_races]
+
+train_idx <- which(data_results$race_id_seq %in% train_race_ids)
+val_idx   <- which(data_results$race_id_seq %in% val_race_ids)
+test_idx  <- which(data_results$race_id_seq %in% test_race_ids)
+```
+
+```{r}
+make_sequence_log_return_sign <- function(df){
+  output <- data.frame( output = numeric() )
+  for (id in data_results$unique_race_id){
+    for (t in 5:(ncol(df)-1) ){
+      x <- df[ data_results$race_id == id, t+1, drop = FALSE] > 0
+      colnames(x) <- colnames(output)
+      output <- rbind(output, x)
+    }
+  }
+  output
+}
+
+data_results$back_VWAP_log_return_sign_seq <- make_sequence_log_return_sign(data_results$back_VWAP_log_return)
+data_results$lay_VWAP_log_return_sign_seq <- make_sequence_log_return_sign(data_results$lay_VWAP_log_return)
+```
+
+
+```{r}
+normalize_per_race <- function(df, method = c("robust", "zscore", "minmax","none")) {
+  method <- match.arg(method)
+  result <- data.frame( t0 = numeric(), t1 = numeric(), t2 = numeric(), t3 = numeric(), t4 = numeric() )
+  for (id in data_results$unique_race_id){
+    for (t in 5:(ncol(df)-1) ){
+      cur <- df[ data_results$race_id == id, 1:t ]
+      if (method == 'minmax'){
+        x <- ( df[ data_results$race_id == id,  (t-4):t] - min(cur) )/(max(cur)-min(cur)+1e-3)
+      }else if (method == 'robust'){
+        x <- ( df[ data_results$race_id == id,  (t-4):t] - median(cur) )/ (IQR(cur)+1e-3)
+      }else if (method == 'zscore'){
+        x <- ( df[ data_results$race_id == id,  (t-4):t] - mean(cur) )/ (sd(cur)+1e-3)
+      }else if(method == 'none'){
+        x <- df[ data_results$race_id == id,  (t-4):t]
+      }
+      colnames(x) <- colnames(result)
+      result <- rbind(result, x)
+    }
+  }
+  result
+}
+
+data_results$back_VWAP_scaled_seq<-normalize_per_race(data_results$back_VWAP, "m")
+data_results$lay_VWAP_scaled_seq<-normalize_per_race(data_results$lay_VWAP, "m")
+
+data_results$back_prices_0_scaled_seq<-normalize_per_race(data_results$back_prices_0, "m")
+data_results$back_prices_1_scaled_seq<-normalize_per_race(data_results$back_prices_1, "m")
+
+data_results$lay_prices_0_scaled_seq<-normalize_per_race(data_results$lay_prices_0, "m")
+data_results$lay_prices_1_scaled_seq<-normalize_per_race(data_results$lay_prices_1, "m")
+
+data_results$back_volumes_0_scaled_seq<-normalize_per_race(data_results$back_volumes_0, "m")
+data_results$back_volumes_1_scaled_seq<-normalize_per_race(data_results$back_volumes_1, "m")
+
+data_results$lay_volumes_0_scaled_seq<-normalize_per_race(data_results$lay_volumes_0, "m")
+data_results$lay_volumes_1_scaled_seq<-normalize_per_race(data_results$lay_volumes_1, "m")
+
+
+data_results$WOM_seq<-normalize_per_race(data_results$WOM, "n")
+
+data_results$back_VWAP_log_return_seq<-normalize_per_race(data_results$back_VWAP_log_return, "n")
+data_results$lay_VWAP_log_return_seq<-normalize_per_race(data_results$lay_VWAP_log_return, "n")
+
+data_results$back_PVT_seq<-normalize_per_race(data_results$back_PVT, "n")
+data_results$lay_PVT_seq<-normalize_per_race(data_results$lay_PVT, "n")
+
+data_results$others_back_PVT_seq<-normalize_per_race(data_results$others_back_PVT, "n")
+data_results$others_lay_PVT_seq<-normalize_per_race(data_results$others_lay_PVT, "n")
+
+```
+
+```{r}
+make_sequence_profit <- function(df){
+  output <- data.frame( output = numeric() )
+  for (id in data_results$unique_race_id){
+    for (t in 5:(ncol(df)-1) ){
+      x <- df[ data_results$race_id == id,t, drop = FALSE] 
+      colnames(x) <- colnames(output)
+      output <- rbind(output, x)
+    }
+  }
+  output
+}
+
+Back_Lay_profit<-function(back, lay, c=0.05){
+  n_row <- nrow(back)
+  n_col <- ncol(back)
+  result <- matrix(NA_real_, n_row, n_col, dimnames = dimnames(back))
+  
+  for (i in 1:n_row) {
+    for (j in 5:(n_col-1) ) {
+      future_lay <- lay[i, j:n_col]
+      b <- back[i, j]
+      idx <- which( b > future_lay )[1]
+      l <- as.numeric( ifelse(is.na(idx), future_lay[length(future_lay)], future_lay[idx]) )
+      result[i, j] <- min( (1-c)* (b-l) / ( b*l - b +l), (b-l) / ( b*l - b +l) )
+    }
+  }
+  make_sequence_profit(as.data.frame(result))
+}
+
+Lay_Back_profit<-function(back, lay, c=0.05){
+  n_row <- nrow(back)
+  n_col <- ncol(back)
+  result <- matrix(NA_real_, n_row, n_col, dimnames = dimnames(back))
+  
+  for (i in 1:n_row) {
+    for (j in 5:(n_col-1) ) {
+      future_back <- back[i, j:n_col]
+      l <- lay[i, j]
+      idx <- which( future_back > l )[1]
+      b <- as.numeric( ifelse(is.na(idx), future_back[length(future_back)], future_back[idx]) )
+      result[i, j] <- min( (1-c)* (b-l) / ( b*l - b +l), (b-l) / ( b*l - b +l) )
+    }
+  }
+  make_sequence_profit(as.data.frame(result))
+}
+
+data_results$back_lay_profit <- Back_Lay_profit(data_results$back_VWAP, data_results$lay_VWAP)
+data_results$lay_back_profit <- Lay_Back_profit(data_results$back_VWAP, data_results$lay_VWAP)
+
+data_results$back_lay_profit_sign <- data_results$back_lay_profit>0
+data_results$lay_back_profit_sign <- data_results$lay_back_profit>0
+```
+
+
+```{r}
+normalize_prob_per_race <- function(df) {
+  result <- data.frame( t0 = numeric(), t1 = numeric(), t2 = numeric(), t3 = numeric(), t4 = numeric() )
+  for (id in data_results$unique_race_id){
+    x <- 1/df[data_results$race_id == id,]
+    x <- x/ colSums(x)
+    for (t in 5:(ncol(df)-1) ){
+      y <- x[,(t-4):t]
+      colnames(y) <- colnames(result)
+      result <- rbind(result, y)
+    }
+  }
+  result
+}
+
+data_results$implied_win_prob <- normalize_prob_per_race(data_results$back_VWAP)
+data_results$implied_lose_prob <- 1 - normalize_prob_per_race(data_results$lay_VWAP)
+
+data_results$win <- make_sequence_from_one_column(as.numeric( horse_minutes_prices_1$status=='Winner'))
+data_results$lose <- 1 - data_results$win
+```
+
+```{r}
+data_results$back_profit <- make_sequence_profit(data_results$back_prices_0)
+data_results$back_profit <- ifelse(data_results$win == 1, 0.95 * data_results$back_profit$output - 0.95, -1)
+data_results$lay_profit <- make_sequence_profit(data_results$lay_prices_0)
+data_results$lay_profit <- ifelse(data_results$win == 1, 1-data_results$lay_profit$output , 0.95)
+```
+
+```{r}
+dir.create("exported_csvs", showWarnings = FALSE)
+
+invisible(lapply(names(data_results), function(name) {
+  write.csv(data_results[[name]], file = file.path("exported_csvs", paste0(name, ".csv")), row.names = FALSE)
+}))
+
+write.csv(train_idx-1, file = file.path("exported_csvs", "train_indices.csv"), row.names = FALSE)
+write.csv(val_idx-1, file = file.path("exported_csvs", "val_indices.csv"), row.names = FALSE)
+write.csv(test_idx-1, file = file.path("exported_csvs", "test_indices.csv"), row.names = FALSE)
+```
+
+
+
